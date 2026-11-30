@@ -239,11 +239,9 @@ DATA_DIR="$PWD/.data" go run ./cmd/agnes-proxy reset-db --confirm
 | GET | `/` | 302 到 `/admin`。 |
 
 生成/编辑接受 `Authorization: Bearer <生图密钥>` 或管理员 Bearer，Cookie 不能调用生成 API。
-图片内容端点只接受 expires/signature，不接受 Bearer/Cookie 绕过签名。图片协议见
-[`docs/api/images.openapi.yaml`](docs/api/images.openapi.yaml)。
-管理 API 位于 `/admin/api/*`，只接受管理员会话 Cookie 或 `PROXY_API_KEY` Bearer；文档见
-[`docs/api/admin.openapi.yaml`](docs/api/admin.openapi.yaml)。管理面响应 `no-store`，
-Cookie 变更请求校验 Origin，登录失败限速。
+图片内容端点只接受 expires/signature，不接受 Bearer/Cookie 绕过签名。
+管理 API 位于 `/admin/api/*`，只接受管理员会话 Cookie 或 `PROXY_API_KEY` Bearer。
+管理面响应 `no-store`，Cookie 变更请求校验 Origin，登录失败限速。
 
 ### 分发生图密钥
 

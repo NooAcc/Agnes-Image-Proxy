@@ -5,6 +5,10 @@ test-key.txt
 .superpowers/
 *.log
 
+# Local design and documentation
+/design-system/
+/docs/
+
 # Node / frontend
 node_modules/
 frontend/coverage/
