@@ -675,8 +675,8 @@ dialog[open] { animation: dialog-in 180ms var(--ease); }
   .table--stack tr { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 10px; padding: 6px 12px; }
   .table--stack td { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; border: 0; padding: 6px 0; text-align: right; }
   .table--stack td::before { content: attr(data-label); color: var(--faint); font-size: 11px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; text-align: left; }
-  .table--stack td.row-actions { justify-content: flex-start; }
-  .table--stack td.row-actions::before { content: ""; }
+  .table--stack td.actions-cell { justify-content: flex-start; }
+  .table--stack td.actions-cell::before { content: ""; }
   .table--stack .row-error { max-width: 72vw; white-space: normal; }
 }
 @media (max-width: 640px) {

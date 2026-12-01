@@ -36,3 +36,47 @@ test('gallery detail actions have two paired rows and leave more width for the p
   expect(actions.width).toBeLessThan(240);
   expect(info.width).toBeGreaterThan(actions.width * 2);
 });
+
+test('log actions fill tall table rows and stay left-aligned in stacked cards', async ({ page }) => {
+  await page.route(/\/admin\/api\/logs\?/, route => route.fulfill({
+    json: {
+      items: [{
+        id: 1, requestId: 'layout-check', ts: '2026-11-30T15:20:46Z', category: 'request', endpoint: 'edits',
+        apiKeyName: 'PROXY_API_KEY', model: 'agnes-image-2.5-flash', status: 200, ok: true,
+        requested: 1, images: 1, failed: 0, durationMs: 26400, hasGalleryImages: true,
+      }],
+      nextBefore: null,
+    },
+  }));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await login(page);
+  await gotoSection(page, 'logs');
+  const row = page.locator('[data-role="logs-table"] tbody tr').first();
+  await expect(row.getByRole('button', { name: '查看请求详情' })).toBeVisible();
+  // Wrapped model and API-KEY names make rows taller than the action buttons.
+  await page.evaluate(() => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync('[data-role="logs-table"] tbody td:first-child { height: 120px; }');
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  });
+  const geometry = () => row.evaluate(tr => {
+    const box = (element: Element) => {
+      const rect = element.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom, left: rect.left, middle: rect.top + rect.height / 2 };
+    };
+    const cell = tr.lastElementChild!;
+    return { row: box(tr), cell: box(cell), buttons: [...cell.querySelectorAll('.icon-btn')].map(box) };
+  });
+
+  const table = await geometry();
+  expect(table.buttons).toHaveLength(2);
+  expect(Math.abs(table.cell.top - table.row.top)).toBeLessThanOrEqual(1);
+  expect(Math.abs(table.cell.bottom - table.row.bottom)).toBeLessThanOrEqual(1);
+  for (const button of table.buttons) {
+    expect(Math.abs(button.middle - table.row.middle)).toBeLessThanOrEqual(2);
+  }
+
+  await page.setViewportSize({ width: 375, height: 800 });
+  const stacked = await geometry();
+  expect(stacked.buttons[0].left - stacked.cell.left).toBeLessThan(24);
+});

@@ -213,8 +213,11 @@ export const LOGS_SCRIPT = String.raw`
       if (text !== "—") errorCell.title = text;
       row.append(errorCell);
 
-      var actions = A.el("td", "row-actions");
-      actions.setAttribute("data-label", "操作");
+      // Keep the <td> a real table cell so it fills the row height; a flex <td>
+      // is wrapped in an anonymous cell and sticks to the top of tall rows.
+      var actionsCell = A.el("td", "actions-cell");
+      actionsCell.setAttribute("data-label", "操作");
+      var actions = A.el("div", "row-actions");
       if (entry.hasGalleryImages) {
         var link = A.el("a", "icon-btn");
         link.href = "#gallery?requestId=" + encodeURIComponent(entry.requestId);
@@ -233,7 +236,8 @@ export const LOGS_SCRIPT = String.raw`
       detail.title = "查看详情";
       detail.append(A.icon("info"));
       actions.append(detail);
-      row.append(actions);
+      actionsCell.append(actions);
+      row.append(actionsCell);
 
       body.append(row);
     }
