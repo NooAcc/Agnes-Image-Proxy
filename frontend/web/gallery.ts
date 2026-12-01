@@ -24,6 +24,26 @@ export function loadGalleryCardImage(item, image, failures, showError) {
   image.src = initial;
 }
 
+/**
+ * Pick the auto-refreshed images that belong above every loaded image. After a
+ * deletion or a tag change the newest page also returns older images that
+ * were never loaded; those arrive later through pagination instead.
+ */
+export function newerGalleryItems(loaded, incoming) {
+  var newest = -Infinity;
+  for (var i = 0; i < loaded.length; i++) {
+    if (loaded[i].id > newest) newest = loaded[i].id;
+  }
+  return incoming.filter(function (item) { return item.id > newest; });
+}
+
+/** Append an older page without repeating images that are already loaded. */
+export function appendGalleryPage(loaded, incoming) {
+  var known = {};
+  for (var i = 0; i < loaded.length; i++) known[loaded[i].id] = true;
+  return loaded.concat(incoming.filter(function (item) { return !known[item.id]; }));
+}
+
 /** Gallery section: archived output images grouped by UTC+8 day. */
 export const GALLERY_HTML = `
 <section class="panel" data-section="gallery" data-title="图片">
@@ -123,6 +143,8 @@ export const GALLERY_SCRIPT = String.raw`
   if (!section) return;
   var enrichSummaryText = ${enrichSummaryText.toString()};
   var loadGalleryCardImage = ${loadGalleryCardImage.toString()};
+  var newerGalleryItems = ${newerGalleryItems.toString()};
+  var appendGalleryPage = ${appendGalleryPage.toString()};
   var enrichButton = section.querySelector('[data-action="enrich-gallery"]');
   var enrichAvailable = false;
   var enrichPolling = false;
@@ -373,7 +395,7 @@ export const GALLERY_SCRIPT = String.raw`
       var page = await A.api(url);
       if (generation !== state.generation) return;
       var items = (page && page.items) || [];
-      for (var i = 0; i < items.length; i++) state.items.push(items[i]);
+      state.items = appendGalleryPage(state.items, items);
       state.before = page ? page.nextBefore : null;
       state.exhausted = state.before === null;
       state.loaded = true;
@@ -438,9 +460,7 @@ export const GALLERY_SCRIPT = String.raw`
       );
       if (generation !== state.generation) return;
       var items = (page && page.items) || [];
-      var known = {};
-      for (var i = 0; i < state.items.length; i++) known[state.items[i].id] = true;
-      var fresh = items.filter(function (item) { return !known[item.id]; });
+      var fresh = newerGalleryItems(state.items, items);
       if (fresh.length === 0) return;
       var height = document.documentElement.scrollHeight;
       state.items = fresh.concat(state.items);

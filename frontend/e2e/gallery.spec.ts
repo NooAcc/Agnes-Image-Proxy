@@ -205,3 +205,54 @@ test("撤销全部会话后重新登录会重新请求图库", async ({ page }) 
   await expect.poll(() => galleryRequests.length).toBeGreaterThan(0);
   await expect(page.getByRole("button", { name: /查看图片：/ }).first()).toBeVisible();
 });
+
+test("删除图片后自动刷新不把下一页的旧图插到最前，翻页也不重复", async ({ page }) => {
+  const pixel = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+  const image = (id: number) => ({
+    id,
+    archived: true,
+    prompt: `排序 ${id}`,
+    model: "m",
+    requestId: "",
+    createdAt: new Date(Date.UTC(2026, 10, 30, 4, id)).toISOString(),
+    imageUrl: pixel,
+    thumbnailUrl: null,
+  });
+  // Card ids expected from `from` down to `to`; image 10 is deleted below.
+  const ids = (from: number, to: number) =>
+    Array.from({ length: from - to + 1 }, (_, index) => from - index).filter((id) => id !== 10);
+  // Newest-first rows, one more than a 24-image page, so image 1 starts on page two.
+  let rows = Array.from({ length: 25 }, (_, index) => image(25 - index));
+  await page.route(/\/admin\/api\/gallery\?/, (route) => {
+    const before = new URL(route.request().url()).searchParams.get("before");
+    const older = rows.filter((item) => before === null || item.id < Number(before));
+    const items = older.slice(0, 24);
+    return route.fulfill({ json: { items, nextBefore: older.length > 24 ? items[23].id : null } });
+  });
+  await page.route(/\/admin\/api\/gallery\/\d+$/, (route) => {
+    if (route.request().method() !== "DELETE") return route.continue();
+    const id = Number(new URL(route.request().url()).pathname.split("/").pop());
+    rows = rows.filter((item) => item.id !== id);
+    return route.fulfill({ status: 204 });
+  });
+  const cardIds = () =>
+    page.locator(".gallery-card").evaluateAll((cards) => cards.map((card) => Number(card.getAttribute("data-id"))));
+  const refresh = () => page.evaluate(() => (window as any).Agnes.autoRefresh.refreshNow());
+
+  await login(page);
+  await gotoSection(page, "gallery");
+  await expect(page.locator(".gallery-card")).toHaveCount(24);
+  const deleted = page.locator('.gallery-card[data-id="10"]');
+  await deleted.getByRole("button", { name: "删除图片" }).click();
+  await page.locator('[data-role="confirm-dialog"]').getByRole("button", { name: "删除", exact: true }).click();
+  await expect(deleted).toHaveCount(0);
+
+  // The newest page now also returns image 1, which must wait for pagination.
+  await refresh();
+  expect(await cardIds()).toEqual(ids(25, 2));
+  rows.unshift(image(26));
+  await refresh();
+  expect(await cardIds()).toEqual(ids(26, 2));
+  await page.locator('[data-role="gallery-sentinel"]').scrollIntoViewIfNeeded();
+  await expect.poll(cardIds).toEqual(ids(26, 1));
+});

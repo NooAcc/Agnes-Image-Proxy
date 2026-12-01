@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadGalleryCardImage } from "../web/gallery.ts";
+import { appendGalleryPage, loadGalleryCardImage, newerGalleryItems } from "../web/gallery.ts";
+
+const ids = (items) => items.map((item) => item.id);
+const newestFirst = (from, to) => Array.from({ length: from - to + 1 }, (_, index) => ({ id: from - index }));
 
 function imageHarness() {
   const assigned = [];
@@ -48,4 +51,20 @@ test("same original and thumbnail URL is not retried and new versions remain loa
   assert.equal(errors, 1);
   loadGalleryCardImage({ imageUrl: "/images/a.png", thumbnailUrl: "/images/new.png" }, image, failures, () => errors++);
   assert.deepEqual(assigned, ["/images/a.png", "/images/new.png"]);
+});
+
+test("auto-refresh prepends only images newer than every loaded image", () => {
+  // 25 images, the first page (25..2) is loaded and image 10 is deleted: the
+  // newest page now also returns image 1, which still belongs to page two.
+  const loaded = newestFirst(25, 2).filter((item) => item.id !== 10);
+  const refreshed = newestFirst(25, 1).filter((item) => item.id !== 10);
+  assert.deepEqual(ids(newerGalleryItems(loaded, refreshed)), []);
+  assert.deepEqual(ids(newerGalleryItems(loaded, newestFirst(27, 4))), [27, 26]);
+  assert.deepEqual(ids(newerGalleryItems([], newestFirst(3, 1))), [3, 2, 1]);
+});
+
+test("pagination skips images that are already loaded and keeps order", () => {
+  const loaded = [{ id: 30 }, { id: 5 }, { id: 4 }];
+  assert.deepEqual(ids(appendGalleryPage(loaded, newestFirst(4, 2))), [30, 5, 4, 3, 2]);
+  assert.deepEqual(ids(loaded), [30, 5, 4]);
 });
