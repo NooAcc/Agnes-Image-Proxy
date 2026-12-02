@@ -99,19 +99,57 @@ test('upload, drag, paste, URL and reference ordering form one accepted image re
  await expect(page.locator('[data-role="generation-numbers"]')).toBeHidden();
 });
 
-test('busy feedback stays in submit button and failed regeneration preserves previous image',async({page})=>{
- await login(page);const {bytes}=await original(page);await gotoSection(page,'generate');await generate(page).getByLabel('提示词',{exact:true}).fill('preserve results');
- let release;let mode='success';
+test('multiple generation tasks run concurrently and keep separate results',async({page})=>{
+ await login(page);const {bytes}=await original(page);await gotoSection(page,'generate');
+ const panel=generate(page),pending:Array<{prompt:string;release:()=>void}>=[];const pageErrors:string[]=[];page.on('pageerror',error=>pageErrors.push(error.message));
  await page.route('**/admin/api/images/generations',async route=>{
-  if(mode==='wait')await new Promise(r=>{release=r});
-  await route.fulfill(mode==='failure'?{status:502,contentType:'application/json',body:JSON.stringify({error:{message:'upstream unavailable'}})}:{status:200,contentType:'application/json',body:JSON.stringify({created:1,size:'64x64',data:Array.from({length:3},()=>({b64_json:bytes.toString('base64'),revised_prompt:null}))})});
+  const payload=route.request().postDataJSON();
+  await new Promise<void>(resolve=>{pending.push({prompt:payload.prompt,release:resolve})});
+  await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({created:1,size:'64x64',data:[{b64_json:bytes.toString('base64'),revised_prompt:null}]})});
  });
- const submit=generate(page).getByRole('button',{name:'开始生成',exact:true});await submit.click();await expect(preview(page)).toBeVisible();await page.getByRole('button',{name:'显示第 2 张图片'}).click();const old=await preview(page).getAttribute('src');
- mode='wait';await submit.click();await expect(generate(page).getByRole('button',{name:'生成中…',exact:true})).toBeDisabled();await expect(generate(page).getByLabel('提示词',{exact:true})).toBeDisabled();await expect(preview(page)).toHaveAttribute('src',old!);
- await expect(page.locator('[data-role="generation-result"]')).not.toContainText('生成中');mode='failure';release();
- await expect(page.locator('[data-role="generation-error"]')).toContainText('upstream unavailable');await expect(submit).toBeEnabled();await expect(preview(page)).toHaveAttribute('src',old!);await expect(page.getByRole('button',{name:'显示第 2 张图片'})).toHaveAttribute('aria-pressed','true');
- mode='success';await submit.click();await expect(page.getByRole('button',{name:'显示第 1 张图片'})).toHaveAttribute('aria-pressed','true');
- await generate(page).getByRole('button',{name:'清空预览'}).click();await expect(preview(page)).toBeHidden();
+ await panel.getByLabel('提示词',{exact:true}).fill('first concurrent');
+ await panel.getByRole('button',{name:'开始生成',exact:true}).click();
+ await expect.poll(()=>pending.length).toBe(1);
+ await expect(panel.getByLabel('提示词',{exact:true})).toBeEnabled();
+ await panel.getByLabel('提示词',{exact:true}).fill('second concurrent');
+ await panel.getByRole('button',{name:'开始生成',exact:true}).click();
+ await expect.poll(()=>pending.length).toBe(2);
+ const taskList=page.locator('[data-role="generation-tasks"]');
+ await expect(taskList.locator('.generation-task')).toHaveCount(2);
+ await expect(taskList).toContainText('first concurrent');await expect(taskList).toContainText('second concurrent');
+ await expect(taskList.locator('.generation-task.is-running')).toHaveCount(2);
+ pending[0].release();
+ await expect(taskList.locator('.generation-task').filter({hasText:'first concurrent'}).locator('.generation-task-thumb')).toHaveCount(1);
+ await expect(preview(page)).toBeHidden();await expect(page.locator('[data-role="generation-empty-title"]')).toHaveText('正在生成…');
+ pending[1].release();
+ await expect(taskList.locator('.generation-task.is-done')).toHaveCount(2);
+ await expect(preview(page)).toBeVisible();
+ await taskList.locator('.generation-task').filter({hasText:'first concurrent'}).locator('.generation-task-thumb').first().click();
+ await expect(preview(page)).toBeVisible();
+ await panel.getByRole('button',{name:'清空已完成',exact:true}).click();
+ await expect(taskList).toBeHidden();await expect(preview(page)).toBeHidden();
+ expect(pageErrors).toEqual([]);
+});
+
+test('a failed task keeps its error and offers retry',async({page})=>{
+ await login(page);const {bytes}=await original(page);await gotoSection(page,'generate');
+ const panel=generate(page);let fail=true,attempts=0;
+ await page.route('**/admin/api/images/generations',async route=>{
+  attempts++;
+  if(fail)await route.fulfill({status:429,contentType:'application/json',body:JSON.stringify({error:{message:'upstream rate limited'}})});
+  else await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({data:[{b64_json:bytes.toString('base64')}]})});
+ });
+ await panel.getByLabel('提示词',{exact:true}).fill('retry me');
+ await panel.getByRole('button',{name:'开始生成',exact:true}).click();
+ const task=page.locator('[data-role="generation-tasks"] .generation-task').first();
+ await expect(task.locator('.generation-task-status')).toHaveText('失败');
+ await expect(task.locator('.generation-task-error')).toContainText('upstream rate limited');
+ await expect(page.locator('[data-role="generation-empty-title"]')).toHaveText('生成失败');
+ fail=false;
+ await task.getByRole('button',{name:'重试',exact:true}).click();
+ await expect(task.locator('.generation-task-status')).toHaveText('已完成');
+ await expect(preview(page)).toBeVisible();
+ expect(attempts).toBe(2);
 });
 
 test('reference size checkbox overrides dimensions and clear preview resets the entire console',async({page})=>{
@@ -141,7 +179,9 @@ test('reference size checkbox overrides dimensions and clear preview resets the 
  await follow.check();
  await panel.getByRole('button',{name:'开始生成',exact:true}).click();await expect(panel.getByRole('button',{name:'开始生成',exact:true})).toBeEnabled();expect(payload.size).toBe('auto');expect(payload.ratio).toBeUndefined();
  await panel.getByRole('button',{name:'添加图片 URL'}).click();await page.locator('#generation-url-input').fill('https://example.com/draft.png');await page.keyboard.press('Escape');
- await panel.getByRole('button',{name:'清空预览'}).click();await expect(preview(page)).toBeHidden();await expect(preview(page)).not.toHaveAttribute('src');
+ await panel.getByRole('button',{name:'清空已完成',exact:true}).click();await expect(preview(page)).toBeHidden();await expect(preview(page)).not.toHaveAttribute('src');
+ await expect(panel.getByLabel('提示词',{exact:true})).toHaveValue('reset console');
+ await panel.getByRole('button',{name:'重置',exact:true}).click();
  await expect(panel.getByLabel('提示词',{exact:true})).toHaveValue('');await expect(panel.getByLabel('数量',{exact:true})).toHaveValue('1');await expect(model).toHaveValue(defaultModel);
  await expect(tier).toHaveValue(defaultTier);await expect(ratio).toHaveValue('1:1');await expect(tier).toBeEnabled();await expect(ratio).toBeEnabled();await expect(follow).not.toBeChecked();
  await expect(custom).not.toBeChecked();await expect(custom).toBeEnabled();await expect(page.locator('[data-role="generation-reference-count"]')).toHaveText('未添加参考图');await expect(panel.locator('.generation-reference')).toHaveCount(0);await expect(page.locator('[data-role="generation-error"]')).toBeHidden();

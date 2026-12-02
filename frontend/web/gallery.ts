@@ -768,7 +768,7 @@ export const GALLERY_SCRIPT = String.raw`
     var reference = event.target.closest('[data-action="gallery-reference"]');
     if (reference) {
       var currentReference = state.visible[state.current];
-      if (!currentReference || !A.generation || A.generation.isBusy()) return;
+      if (!currentReference || !A.generation) return;
       var snapshot = Object.assign({}, currentReference);
       var referenceToken = state.imageToken;
       A.setBusy(reference, true, "正在添加…");
@@ -792,10 +792,6 @@ export const GALLERY_SCRIPT = String.raw`
     }
   });
 
-  document.addEventListener("agnes:generation-busy", function (event) {
-    var reference = document.querySelector('[data-action="gallery-reference"]');
-    if (reference) reference.disabled = Boolean(event.detail.busy);
-  });
   var dialog = node("gallery-dialog");
   if (dialog) {
     dialog.addEventListener("keydown", function (event) {

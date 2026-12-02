@@ -8,7 +8,10 @@ export const GENERATION_HTML = `
   <div class="generation-layout">
     <div class="card generation-config">
       <div class="generation-heading"><div><span class="eyebrow">CREATE</span><h2>创建生图</h2></div>
-        <button class="btn primary" type="submit" form="generation-form" data-role="generation-submit">${icon("bolt")}开始生成</button>
+        <div class="generation-heading-actions">
+          <button class="btn small" type="button" data-action="generation-reset" title="清空提示词、参考图并恢复默认生图参数；不会移除生成任务">重置</button>
+          <button class="btn primary" type="submit" form="generation-form" data-role="generation-submit">${icon("bolt")}开始生成</button>
+        </div>
       </div>
       <form id="generation-form" class="generation-form" data-role="generation-form">
         <fieldset data-role="generation-fields">
@@ -31,13 +34,14 @@ export const GENERATION_HTML = `
           <p class="generation-hint" data-role="generation-reference-count">未添加参考图</p>
         </fieldset>
         <p class="generation-error" data-role="generation-error" role="alert" tabindex="-1" hidden></p>
-        <p class="generation-footnote">生成图片自动归档到“图片”，请求记录在“日志”。再次生成时保留配置。</p>
+        <p class="generation-footnote">生成图片自动归档到“图片”，请求记录在“日志”。提交后可继续编辑并开始下一个任务，多个任务会并行生成。</p>
       </form>
     </div>
     <div class="card generation-result" data-role="generation-result">
-      <div class="generation-heading"><h2>生成图片</h2><button class="btn small" type="button" data-action="generation-clear" title="清空提示词、参考图和预览，并恢复默认生图参数">清空预览</button></div>
+      <div class="generation-heading"><h2>生成任务</h2><button class="btn small" type="button" data-action="generation-clear" title="清空已完成的生成任务；正在生成的任务不受影响">清空已完成</button></div>
+      <div class="generation-tasks" data-role="generation-tasks" role="list" aria-label="生成任务列表" hidden></div>
       <div class="generation-preview-body">
-        <div class="generation-empty" data-role="generation-empty">${icon("image")}<strong>生成的图片将在这里显示</strong><span>多张图片可通过下方数字按钮切换。</span></div>
+        <div class="generation-empty" data-role="generation-empty">${icon("image")}<strong data-role="generation-empty-title">生成的图片将在这里显示</strong><span data-role="generation-empty-text">多张图片可通过下方数字按钮切换。</span></div>
         <div class="generation-preview" data-role="generation-preview" hidden><img data-role="generation-image" alt="生成图片"></div>
         <p class="generation-hint generation-preview-error" data-role="generation-preview-error" hidden>图片无法显示，请到“图片”板块查看归档原图。</p>
         <div class="generation-numbers" data-role="generation-numbers" role="group" aria-label="切换生成图片" hidden></div>
@@ -57,9 +61,11 @@ export function mountGeneration(win, helpers) {
   const section = doc.querySelector('[data-section="generate"]');
   if (!section) return null;
   const find = (role) => section.querySelector('[data-role="' + role + '"]');
-  const formNode = find("generation-form"), fields = find("generation-fields"), submit = find("generation-submit");
+  const formNode = find("generation-form"), submit = find("generation-submit");
   const errorBox = find("generation-error"), refsNode = find("generation-references"), image = find("generation-image"), numbers = find("generation-numbers");
-  let previousModels = "", referenceKey = "", resultKey = "", wasBusy = false;
+  const tasksNode = find("generation-tasks");
+  const TASK_LABELS = { running: "生成中", done: "已完成", failed: "失败", canceled: "已取消" };
+  let previousModels = "", referenceKey = "", resultKey = "", tasksKey = "";
   const controller = helpers.createGenerationController(win, helpers, render);
   function render(state) {
     for (const key of Object.keys(state.form)) {
@@ -75,13 +81,11 @@ export function mountGeneration(win, helpers) {
       state.models.forEach((id) => { const option = A.el("option", "", id); option.value = id; select.append(option); });
       select.value = state.form.model;
     }
-    fields.disabled = state.busy;
-    if (state.busy !== wasBusy) { A.setBusy(submit, state.busy, "生成中…"); wasBusy = state.busy; }
-    submit.disabled = state.busy || !state.initialized || !state.form.model;
+    submit.disabled = !state.initialized || !state.form.model;
     errorBox.textContent = state.error; errorBox.hidden = !state.error;
     const mode = state.form.followReferenceSize ? "auto" : state.form.customSize ? "custom" : "tier";
     formNode.elements.namedItem("customSize").disabled = state.form.followReferenceSize;
-    section.querySelector('[data-action="generation-clear"]').disabled = state.busy;
+    section.querySelector('[data-action="generation-clear"]').disabled = !state.tasks.some((task) => task.status !== "running");
     const tier = formNode.elements.namedItem("tier"), dimensions = formNode.elements.namedItem("dimensions");
     tier.disabled = mode !== "tier"; tier.hidden = state.form.customSize;
     dimensions.disabled = mode !== "custom"; dimensions.hidden = !state.form.customSize;
@@ -89,35 +93,93 @@ export function mountGeneration(win, helpers) {
     formNode.elements.namedItem("ratio").disabled = mode !== "tier";
     const pixels = helpers.expectedGenerationSize(state.form.tier, state.form.ratio);
     find("generation-size-hint").textContent = mode === "auto" ? "使用第一张参考图尺寸，需要至少一张参考图。" : mode === "custom" ? "输入宽×高，例如 1536x1024；尺寸归一化到最近支持的档位与比例，实际尺寸以上游为准。" : (pixels ? "预计尺寸 " + pixels.width + " × " + pixels.height + " px，实际输出以上游为准。" : "");
-    const key = state.references.map((item) => item.id).join(",") + state.busy;
+    const key = state.references.map((item) => item.id).join(",");
     if (referenceKey !== key) {
       referenceKey = key; refsNode.replaceChildren();
       state.references.forEach((item, index) => {
         const card = A.el("div", "generation-reference");
-        const thumb = A.el("button", "generation-reference-thumb"); thumb.type = "button"; thumb.disabled = state.busy || !item.previewURL; thumb.setAttribute("aria-label", "预览参考图 " + (index + 1));
+        const thumb = A.el("button", "generation-reference-thumb"); thumb.type = "button"; thumb.disabled = !item.previewURL; thumb.setAttribute("aria-label", "预览参考图 " + (index + 1));
         if (item.previewURL) { const img = A.el("img"); img.src = item.previewURL; img.alt = item.name; thumb.append(img); thumb.addEventListener("click", () => referencePreview(item)); }
         else thumb.append(A.icon("image"));
         card.append(thumb, A.el("div", "generation-reference-name", item.name));
         if (item.bytes) card.append(A.el("span", "generation-hint", (item.bytes / 1048576).toFixed(2) + " MiB"));
         const actions = A.el("div", "generation-reference-controls");
         for (const [label, action, disabled] of [["向前", () => controller.moveReference(item.id, -1), index === 0], ["向后", () => controller.moveReference(item.id, 1), index === state.references.length - 1], ["移除", () => controller.removeReference(item.id), false]]) {
-          const button = A.el("button", "btn small", label); button.type = "button"; button.disabled = state.busy || disabled; button.setAttribute("aria-label", label + "参考图 " + (index + 1)); button.addEventListener("click", action); actions.append(button);
+          const button = A.el("button", "btn small", label); button.type = "button"; button.disabled = disabled; button.setAttribute("aria-label", label + "参考图 " + (index + 1)); button.addEventListener("click", action); actions.append(button);
         }
         card.append(actions); refsNode.append(card);
       });
     }
     find("generation-reference-count").textContent = state.references.length ? "已添加 " + state.references.length + " 张参考图" : "未添加参考图";
-    find("generation-empty").hidden = state.results.length > 0; find("generation-preview").hidden = !state.results.length;
-    numbers.hidden = state.results.length < 2;
-    const current = state.results[state.selected];
-    if (current && image.getAttribute("src") !== current.url) { image.src = current.url; image.alt = "第 " + (state.selected + 1) + " 张生成图片"; find("generation-preview-error").hidden = true; }
+    renderTasks(state);
+    renderPreview(state);
+  }
+  function taskMeta(task) {
+    const parts = [];
+    if (task.status === "done") parts.push("已生成 " + task.results.length + " 张");
+    if (task.referenceCount) parts.push(task.referenceCount + " 张参考图");
+    if (task.status !== "running" && task.durationMS) parts.push((task.durationMS / 1000).toFixed(1) + "s");
+    return parts.join(" · ");
+  }
+  function renderTasks(state) {
+    const key = JSON.stringify(state.tasks.map((task) => [task.id, task.status, task.selected, task.error, task.durationMS, task.results.map((item) => item.url)])) + ":" + state.selectedTaskId;
+    if (tasksKey === key) return;
+    tasksKey = key; tasksNode.replaceChildren();
+    tasksNode.hidden = !state.tasks.length;
+    state.tasks.forEach((task) => {
+      const card = A.el("div", "generation-task is-" + task.status);
+      card.setAttribute("role", "listitem");
+      if (task.id === state.selectedTaskId) card.classList.add("is-selected");
+      const select = A.el("button", "generation-task-main");
+      select.type = "button"; select.setAttribute("aria-pressed", String(task.id === state.selectedTaskId));
+      select.append(A.el("span", "generation-task-status", TASK_LABELS[task.status] || task.status), A.el("span", "generation-task-prompt", task.prompt), A.el("span", "generation-task-meta", taskMeta(task)));
+      select.addEventListener("click", () => controller.selectTask(task.id));
+      card.append(select);
+      if (task.status === "done" && task.results.length) {
+        const thumbs = A.el("div", "generation-task-thumbs");
+        task.results.slice(0, 4).forEach((result, index) => {
+          const button = A.el("button", "generation-task-thumb"); button.type = "button"; button.setAttribute("aria-label", "查看第 " + (index + 1) + " 张图片");
+          const img = A.el("img"); img.src = result.url; img.alt = "";
+          button.append(img); button.addEventListener("click", () => { controller.selectTask(task.id); controller.selectResult(index); });
+          thumbs.append(button);
+        });
+        if (task.results.length > 4) thumbs.append(A.el("span", "generation-task-more", "+" + (task.results.length - 4)));
+        card.append(thumbs);
+      }
+      if (task.status === "failed" || task.status === "canceled") card.append(A.el("p", "generation-task-error", task.error || "生成失败"));
+      const actions = A.el("div", "generation-task-actions");
+      if (task.status === "running") {
+        const cancel = A.el("button", "btn small", "取消"); cancel.type = "button"; cancel.addEventListener("click", () => controller.cancel(task.id)); actions.append(cancel);
+      } else {
+        if (task.status === "failed" || task.status === "canceled") {
+          const again = A.el("button", "btn small", "重试"); again.type = "button"; again.addEventListener("click", () => run(() => controller.retry(task.id))); actions.append(again);
+        }
+        const remove = A.el("button", "btn small", "移除"); remove.type = "button"; remove.addEventListener("click", () => controller.removeTask(task.id)); actions.append(remove);
+      }
+      card.append(actions); tasksNode.append(card);
+    });
+  }
+  function renderPreview(state) {
+    const task = state.tasks.find((item) => item.id === state.selectedTaskId) || null;
+    const results = task ? task.results : [];
+    const empty = find("generation-empty");
+    let emptyTitle = "生成的图片将在这里显示", emptyText = "多张图片可通过下方数字按钮切换。";
+    if (task && task.status === "running" && !results.length) { emptyTitle = "正在生成…"; emptyText = "任务完成后会自动显示在这里，你可以继续提交下一个任务。"; }
+    else if (task && task.status === "failed") { emptyTitle = "生成失败"; emptyText = task.error || "请稍后重试。"; }
+    else if (task && task.status === "canceled") { emptyTitle = "任务已取消"; emptyText = "可以点击任务上的“重试”重新生成。"; }
+    empty.hidden = results.length > 0;
+    find("generation-empty-title").textContent = emptyTitle; find("generation-empty-text").textContent = emptyText;
+    find("generation-preview").hidden = !results.length;
+    const selected = task ? task.selected : 0;
+    const current = results[selected];
+    if (current && image.getAttribute("src") !== current.url) { image.src = current.url; image.alt = "第 " + (selected + 1) + " 张生成图片"; find("generation-preview-error").hidden = true; }
     else if (!current) { image.removeAttribute("src"); find("generation-preview-error").hidden = true; }
-    const nextKey = state.results.map((item) => item.url).join(",") + ":" + state.selected;
+    numbers.hidden = results.length < 2;
+    const nextKey = results.map((item) => item.url).join(",") + ":" + selected + ":" + (task ? task.id : "");
     if (resultKey !== nextKey) {
       resultKey = nextKey; numbers.replaceChildren();
-      state.results.forEach((_item, index) => { const button = A.el("button", "btn generation-number", String(index + 1)); button.type = "button"; button.setAttribute("aria-label", "显示第 " + (index + 1) + " 张图片"); button.setAttribute("aria-pressed", String(index === state.selected)); button.addEventListener("click", () => controller.selectResult(index)); numbers.append(button); });
+      results.forEach((_item, index) => { const button = A.el("button", "btn generation-number", String(index + 1)); button.type = "button"; button.setAttribute("aria-label", "显示第 " + (index + 1) + " 张图片"); button.setAttribute("aria-pressed", String(index === selected)); button.addEventListener("click", () => controller.selectResult(index)); numbers.append(button); });
     }
-    doc.dispatchEvent(new win.CustomEvent("agnes:generation-busy", { detail: { busy: state.busy } }));
   }
   function failure(error) { if (errorBox.hidden) A.toast(error.message || "操作失败", "error"); else errorBox.focus(); }
   function run(work) { return work().catch(failure); }
@@ -145,16 +207,23 @@ export function mountGeneration(win, helpers) {
     event.preventDefault();
     run(() => controller.addFiles(files));
   });
-  image.addEventListener("error", () => { find("generation-preview-error").hidden = !controller.snapshot().results.length; });
-  section.querySelector('[data-action="generation-clear"]').addEventListener("click", () => {
-    if (controller.isBusy()) return;
-    controller.clearPreview();
+  image.addEventListener("error", () => {
+    const state = controller.snapshot(); const task = state.tasks.find((item) => item.id === state.selectedTaskId);
+    find("generation-preview-error").hidden = !(task && task.results.length);
+  });
+  function resetInputs() {
     fileInput.value = "";
     doc.getElementById("generation-url-input").value = "";
     picker.querySelector("input").value = "";
+  }
+  section.querySelector('[data-action="generation-clear"]').addEventListener("click", () => {
+    controller.clearFinished(); resetInputs();
+  });
+  section.querySelector('[data-action="generation-reset"]').addEventListener("click", () => {
+    controller.resetForm(); resetInputs();
   });
   const urlDialog = doc.querySelector('[data-role="generation-url-dialog"]');
-  section.querySelector('[data-action="generation-url"]').addEventListener("click", () => { if (!controller.isBusy()) urlDialog.showModal(); });
+  section.querySelector('[data-action="generation-url"]').addEventListener("click", () => urlDialog.showModal());
   urlDialog.querySelector("form").addEventListener("submit", (event) => { event.preventDefault(); const input = doc.getElementById("generation-url-input"); controller.addURL(input.value).then(() => { input.value = ""; urlDialog.close(); }).catch((error) => A.toast(error.message, "error")); });
   doc.querySelectorAll('[data-action="generation-dialog-close"]').forEach((button) => button.addEventListener("click", () => button.closest("dialog").close()));
   function referencePreview(item) { const dialog = doc.querySelector('[data-role="generation-reference-dialog"]'); dialog.querySelector("img").src = item.previewURL; dialog.showModal(); }
@@ -164,7 +233,7 @@ export function mountGeneration(win, helpers) {
   function renderPicker() {
     const query = picker.querySelector("input").value.trim().toLowerCase(); pickerGrid.replaceChildren();
     galleryItems.filter((item) => (item.prompt + " " + item.model).toLowerCase().includes(query)).forEach((item) => {
-      const button = A.el("button", "generation-picker-item"); button.type = "button"; button.disabled = controller.isBusy(); button.setAttribute("aria-label", "选择图库图片 " + item.id);
+      const button = A.el("button", "generation-picker-item"); button.type = "button"; button.setAttribute("aria-label", "选择图库图片 " + item.id);
       const img = A.el("img"); img.src = "/admin/api/gallery/" + item.id + "/thumbnail"; img.alt = ""; img.loading = "lazy"; img.addEventListener("error", () => { img.removeAttribute("src"); img.hidden = true; }, { once: true });
       button.append(img, A.el("span", "", item.prompt || "图库图片 " + item.id));
       button.addEventListener("click", () => { const snapshot = Object.assign({}, item); controller.addGalleryImage(snapshot).then(() => picker.close()).catch((error) => A.toast(error.message, "error")); renderPicker(); }); pickerGrid.append(button);
@@ -177,10 +246,9 @@ export function mountGeneration(win, helpers) {
     catch (error) { pickerStatus.textContent = error.message; }
     finally { galleryLoading = false; more.disabled = false; }
   }
-  section.querySelector('[data-action="generation-gallery"]').addEventListener("click", () => { if (controller.isBusy()) return; picker.showModal(); loadGallery(true); });
+  section.querySelector('[data-action="generation-gallery"]').addEventListener("click", () => { picker.showModal(); loadGallery(true); });
   more.addEventListener("click", () => loadGallery(false)); picker.querySelector("input").addEventListener("input", renderPicker);
-  doc.addEventListener("agnes:generation-busy", () => { if (picker.open) renderPicker(); });
-  A.generation = { addGalleryImage: (item) => controller.addGalleryImage(item), isBusy: () => controller.isBusy() };
+  A.generation = { addGalleryImage: (item) => controller.addGalleryImage(item) };
   win.addEventListener("pagehide", () => controller.dispose(), { once: true });
   // A cached page has already released its previews and pending controller.
   // Reboot on restoration rather than exposing a permanently disposed form.
