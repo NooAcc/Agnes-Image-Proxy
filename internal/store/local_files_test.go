@@ -170,6 +170,39 @@ func TestLocalFilesRejectUnsafePaths(t *testing.T) {
 	}
 }
 
+func TestLocalFilesRemoveImagePrunesEmptyShard(t *testing.T) {
+	f, dir := testLocalFiles(t)
+	if _, err := f.writeOriginal(context.Background(), localTestID, "image/png", []byte("original")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.removeImage(localTestID); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "images"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("removeImage left empty directories: %v", entries)
+	}
+}
+
+func TestLocalFilesRemoveImageKeepsPopulatedShard(t *testing.T) {
+	f, dir := testLocalFiles(t)
+	sibling := "01" + strings.Repeat("a", 30)
+	for _, id := range []string{localTestID, sibling} {
+		if _, err := f.writeOriginal(context.Background(), id, "image/png", []byte(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.removeImage(localTestID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "images", "01", sibling, "original.png")); err != nil {
+		t.Fatalf("sibling image removed: %v", err)
+	}
+}
+
 func TestLocalFilesSymlinkEscape(t *testing.T) {
 	f, dir := testLocalFiles(t)
 	outside := t.TempDir()

@@ -221,6 +221,30 @@ func TestResetSchema4ReturnsUninitialized(t *testing.T) {
 	}
 }
 
+func TestDeleteGalleryPrunesEmptyImageDirectories(t *testing.T) {
+	s, dataDir := localGallery(t)
+	ctx := context.Background()
+	saved, err := s.SaveGeneratedImage(ctx, localInsert("prune-empty"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetEnrichment(ctx, saved.ID, domain.EnrichmentWrite{
+		Thumb: testutil.PNG(t, 2, 2), ThumbMIME: "image/png", Status: "success",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.DeleteGallery(ctx, saved.ID); err != nil || !ok {
+		t.Fatalf("delete: %v %v", ok, err)
+	}
+	entries, err := os.ReadDir(filepath.Join(dataDir, "images"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("delete left empty directories: %v", entries)
+	}
+}
+
 func TestDeleteRemoteSuccessDBFailureRetriesIdempotently(t *testing.T) {
 	faults := &localFaults{}
 	s, _ := faultGallery(t, faults)

@@ -10,13 +10,19 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/NooAcc/Agnes-Image-Proxy/internal/apierror"
 )
 
 // localFiles owns only the images namespace, not the configured data directory.
 // Root pins that namespace and confines every operation even after symlink changes.
-type localFiles struct{ root *os.Root }
+type localFiles struct {
+	root *os.Root
+	// dirs serializes shard creation against pruning so removing the last image
+	// in a shard cannot race a concurrent write into the same shard.
+	dirs sync.Mutex
+}
 
 func newLocalFiles(dataDir string) (*localFiles, error) {
 	if strings.TrimSpace(dataDir) == "" || (dataDir != "/data" && !filepath.IsAbs(dataDir)) {
@@ -168,7 +174,10 @@ func (f *localFiles) write(ctx context.Context, id, mime string, data []byte, th
 		return "", err
 	}
 	dir := id[:2] + "/" + id
-	if err := f.root.MkdirAll(dir, 0750); err != nil {
+	f.dirs.Lock()
+	err = f.root.MkdirAll(dir, 0750)
+	f.dirs.Unlock()
+	if err != nil {
 		return "", err
 	}
 	// Pin the picture directory so publication cannot switch directories mid-write.
@@ -285,7 +294,17 @@ func (f *localFiles) removeImage(id string) error {
 	if !validPublicID(id) {
 		return errors.New("invalid local image identity")
 	}
-	return f.root.RemoveAll(id[:2] + "/" + id)
+	shard := id[:2]
+	if err := f.root.RemoveAll(shard + "/" + id); err != nil {
+		return err
+	}
+	// The shard exists only to hold image directories. Prune it once empty so a
+	// deleted image does not leave an empty folder behind; a populated shard
+	// (concurrent writes included) makes Remove fail and is left untouched.
+	f.dirs.Lock()
+	_ = f.root.Remove(shard)
+	f.dirs.Unlock()
+	return nil
 }
 func (f *localFiles) clear() error {
 	dir, err := f.root.Open(".")
