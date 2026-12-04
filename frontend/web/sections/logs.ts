@@ -206,11 +206,18 @@ export const LOGS_SCRIPT = String.raw`
       if (entry.failed > 0) images += "（失败 " + entry.failed + "）";
       row.append(cell("图片", images, "num"));
       row.append(cell("耗时", A.fmtDuration(entry.durationMs), "num mono"));
-      row.append(cell("账号", accountName(entry)));
+      row.append(cell("账号", accountName(entry), "log-account"));
 
       var text = errorText(entry);
-      var errorCell = cell("错误", text, text === "—" ? "muted" : "row-error");
-      if (text !== "—") errorCell.title = text;
+      var errorCell = A.el("td");
+      errorCell.setAttribute("data-label", "错误");
+      if (text === "—") {
+        errorCell.className = "muted";
+        errorCell.textContent = text;
+      } else {
+        errorCell.title = text;
+        errorCell.append(A.el("span", "row-error", text));
+      }
       row.append(errorCell);
 
       // Keep the <td> a real table cell so it fills the row height; a flex <td>

@@ -484,11 +484,15 @@ tbody tr:last-child td { border-bottom: 0; }
 tbody tr { transition: background var(--dur-fast) var(--ease); }
 tbody tr:hover { background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-.row-error { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--danger); }
+.row-error {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  max-width: 260px; overflow: hidden; overflow-wrap: anywhere; color: var(--danger);
+}
 .row-actions { display: flex; justify-content: flex-end; gap: 4px; }
 .log-gallery-row { cursor: pointer; }
 .log-gallery-row:hover, .log-gallery-row:focus-within { background: var(--accent-soft); }
 .log-key-name { max-width: 16ch; overflow-wrap: anywhere; }
+.log-account { overflow-wrap: anywhere; }
 .table-empty td { padding: 0; }
 .table-empty .empty { padding: 30px 16px; }
 
@@ -677,7 +681,7 @@ dialog[open] { animation: dialog-in 180ms var(--ease); }
   .table--stack td::before { content: attr(data-label); color: var(--faint); font-size: 11px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; text-align: left; }
   .table--stack td.actions-cell { justify-content: flex-start; }
   .table--stack td.actions-cell::before { content: ""; }
-  .table--stack .row-error { max-width: 72vw; white-space: normal; }
+  .table--stack .row-error { display: block; max-width: 72vw; overflow: visible; }
 }
 @media (max-width: 640px) {
   body { font-size: 13.5px; }

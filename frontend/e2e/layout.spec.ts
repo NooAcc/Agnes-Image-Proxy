@@ -80,3 +80,47 @@ test('log actions fill tall table rows and stay left-aligned in stacked cards', 
   const stacked = await geometry();
   expect(stacked.buttons[0].left - stacked.cell.left).toBeLessThan(24);
 });
+
+test('log table stays inside its wrapper when errors and account names are long', async ({ page }) => {
+  await page.route(/\/admin\/api\/logs\?/, route => route.fulfill({
+    json: {
+      items: [
+        {
+          id: 1, requestId: 'layout-overflow', ts: '2026-12-04T04:57:18Z', category: 'request', endpoint: 'generations',
+          apiKeyName: 'WEB', model: 'agnes-image-2.5-flash', status: 200, ok: true,
+          requested: 1, images: 1, failed: 0, durationMs: 21700, hasGalleryImages: true,
+          attempts: [{ accountName: 'long.account.identifier.one@example.invalid' }],
+        },
+        {
+          id: 2, requestId: 'layout-overflow-2', ts: '2026-12-04T04:51:00Z', category: 'request', endpoint: 'generations',
+          apiKeyName: 'pc', model: 'agnes-image-2.5-flash', status: 429, ok: false,
+          requested: 1, images: 0, failed: 1, durationMs: 1234, hasGalleryImages: false,
+          attempts: [{
+            accountName: 'long.account.identifier.two@example.invalid', code: 'rate_limit_exceeded',
+            message: 'Too many requests from this account, please retry after a while', status: 429,
+          }],
+        },
+      ],
+      nextBefore: null,
+    },
+  }));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await login(page);
+  await gotoSection(page, 'logs');
+  await expect(page.locator('[data-role="logs-table"] tbody tr').first()).toBeVisible();
+  const geometry = await page.evaluate(() => {
+    const wrap = document.querySelector('[data-section="logs"] .table-wrap')!;
+    const table = document.querySelector('[data-role="logs-table"]')!;
+    const buttons = [...table.querySelectorAll('tbody tr .icon-btn')];
+    return {
+      wrapClientWidth: wrap.clientWidth,
+      wrapRight: wrap.getBoundingClientRect().right,
+      tableScrollWidth: table.scrollWidth,
+      maxButtonRight: Math.max(...buttons.map(button => button.getBoundingClientRect().right)),
+    };
+  });
+  // A long error must not reserve a fixed-width column that pushes the table
+  // past the wrapper and clips the action buttons.
+  expect(geometry.tableScrollWidth).toBeLessThanOrEqual(geometry.wrapClientWidth);
+  expect(geometry.maxButtonRight).toBeLessThanOrEqual(geometry.wrapRight + 0.5);
+});

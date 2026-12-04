@@ -64,7 +64,6 @@ func (e *Edge) Enrich(ctx context.Context, sources []domain.GallerySource, setti
 
 	params := map[string]any{
 		"width":   settings.ThumbnailWidth,
-		"height":  settings.ThumbnailWidth,
 		"crop":    "none",
 		"size":    "down",
 		"format":  "webp",

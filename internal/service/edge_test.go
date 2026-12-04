@@ -331,7 +331,10 @@ func TestEnrichParamsAndURLPriority(t *testing.T) {
 		t.Fatalf("base64 item = %+v", byID["2"])
 	}
 	params := byID["1"].Params
-	if params["width"] != float64(640) || params["height"] != float64(640) || params["crop"] != "none" ||
+	if _, fixedHeight := params["height"]; fixedHeight {
+		t.Fatalf("thumbnail request must leave height unset to preserve the source aspect ratio: %v", params)
+	}
+	if params["width"] != float64(640) || params["crop"] != "none" ||
 		params["size"] != "down" || params["format"] != "webp" || params["quality"] != float64(75) || params["nsfw"] != float64(1) {
 		t.Fatalf("params = %v", params)
 	}
