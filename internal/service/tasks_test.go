@@ -238,3 +238,13 @@ func (f *fakeEnricher) callCount() int {
 	defer f.mu.Unlock()
 	return len(f.calls)
 }
+
+func (f *fakeEnricher) snapshotCalls() [][]domain.GallerySource {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([][]domain.GallerySource, len(f.calls))
+	for i, call := range f.calls {
+		out[i] = append([]domain.GallerySource(nil), call...)
+	}
+	return out
+}

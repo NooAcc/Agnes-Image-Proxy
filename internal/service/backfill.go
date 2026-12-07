@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"sort"
 	"sync"
 	"time"
 
@@ -162,18 +163,14 @@ func (b *Backfill) run(ctx context.Context, ceiling *int64, settings domain.Sett
 		if len(rows) == 0 {
 			break
 		}
-		for _, row := range rows {
-			if ctx.Err() != nil {
-				return
-			}
-			report, ok := b.processRow(ctx, row.ID, settings)
-			if !ok {
-				continue
-			}
-			processed += report.Processed
-			succeeded += report.Succeeded
-			failed += report.Failed
+		ids := make([]int64, len(rows))
+		for i, row := range rows {
+			ids[i] = row.ID
 		}
+		report := b.processBatch(ctx, ids, settings)
+		processed += report.Processed
+		succeeded += report.Succeeded
+		failed += report.Failed
 		last := rows[len(rows)-1].ID
 		cursor = &last
 		b.setProgress(processed, succeeded, failed)
@@ -197,24 +194,48 @@ func (b *Backfill) run(ctx context.Context, ceiling *int64, settings domain.Sett
 	}
 }
 
-// processRow re-reads the row under the shared per-gallery lock so completed or
-// deleted rows are never enriched twice.
-func (b *Backfill) processRow(ctx context.Context, id int64, settings domain.Settings) (EnrichReport, bool) {
-	unlock := b.locks.Lock(id)
-	defer unlock()
+// processBatch locks every row in ascending ID order, re-reads each state, and
+// enriches the still pending or failed rows in one Edge-Images batch request.
+// Rows completed or deleted concurrently are dropped before the request.
+func (b *Backfill) processBatch(ctx context.Context, ids []int64, settings domain.Settings) EnrichReport {
+	if ctx.Err() != nil {
+		return EnrichReport{}
+	}
+	ordered := append([]int64(nil), ids...)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i] < ordered[j] })
 
-	status, source, found, err := b.store.GalleryEnrichState(ctx, id)
-	if err != nil {
-		return EnrichReport{}, false
+	unlocks := make([]func(), 0, len(ordered))
+	for _, id := range ordered {
+		unlocks = append(unlocks, b.locks.Lock(id))
 	}
-	if !found || (status != "pending" && status != "failed") {
-		return EnrichReport{}, false
+	defer func() {
+		for i := len(unlocks) - 1; i >= 0; i-- {
+			unlocks[i]()
+		}
+	}()
+	if ctx.Err() != nil {
+		return EnrichReport{}
 	}
-	report, err := b.enricher.Enrich(ctx, []domain.GallerySource{source}, settings)
+
+	sources := make([]domain.GallerySource, 0, len(ordered))
+	for _, id := range ordered {
+		status, source, found, err := b.store.GalleryEnrichState(ctx, id)
+		if err != nil {
+			continue
+		}
+		if !found || (status != "pending" && status != "failed") {
+			continue
+		}
+		sources = append(sources, source)
+	}
+	if len(sources) == 0 {
+		return EnrichReport{}
+	}
+	report, err := b.enricher.Enrich(ctx, sources, settings)
 	if err != nil || ctx.Err() != nil {
-		return EnrichReport{}, false
+		return EnrichReport{}
 	}
-	return report, true
+	return report
 }
 
 func (b *Backfill) setProgress(processed, succeeded, failed int) {

@@ -144,7 +144,7 @@ func TestBackfillProcessesSnapshotAndProgress(t *testing.T) {
 		2: {status: "pending", source: rowSource(2)},
 	}
 	store := newFakeBackfillStore(rows)
-	enricher := &fakeEnricher{report: service.EnrichReport{Processed: 1, Succeeded: 1}}
+	enricher := &fakeEnricher{report: service.EnrichReport{Processed: 3, Succeeded: 3}}
 	backfill := service.NewBackfill(service.BackfillOptions{
 		Store: store, Enricher: enricher, Settings: settingsFunc(enabledSettings()),
 	})
@@ -167,8 +167,9 @@ func TestBackfillProcessesSnapshotAndProgress(t *testing.T) {
 	if finished.StartedAt == nil || finished.FinishedAt == nil {
 		t.Fatalf("timestamps missing: %+v", finished)
 	}
-	if enricher.callCount() != 3 {
-		t.Fatalf("enrich calls = %d", enricher.callCount())
+	calls := enricher.snapshotCalls()
+	if len(calls) != 1 || len(calls[0]) != 3 {
+		t.Fatalf("enrich calls = %+v", calls)
 	}
 	if store.statusOf(6) != "pending" {
 		t.Fatal("post-snapshot row processed")
@@ -176,6 +177,34 @@ func TestBackfillProcessesSnapshotAndProgress(t *testing.T) {
 	logs := store.snapshotLogs()
 	if len(logs) != 1 || logs[0].Category != "enrich" || logs[0].Requested != 3 || logs[0].Images != 3 {
 		t.Fatalf("logs = %+v", logs)
+	}
+}
+
+func TestBackfillEnrichesPendingRowsInOneBatch(t *testing.T) {
+	rows := map[int64]*fakeRow{
+		4: {status: "pending", source: rowSource(4)},
+		3: {status: "failed", source: rowSource(3)},
+		2: {status: "success", source: rowSource(2)},
+		1: {status: "pending", source: rowSource(1), deleted: true},
+	}
+	store := newFakeBackfillStore(rows)
+	enricher := &fakeEnricher{report: service.EnrichReport{Processed: 2, Succeeded: 2}}
+	backfill := service.NewBackfill(service.BackfillOptions{
+		Store: store, Enricher: enricher, Settings: settingsFunc(enabledSettings()),
+	})
+	if _, err := backfill.Start(context.Background()); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	finished := waitBackfillDone(t, backfill)
+	if finished.Processed != 2 || finished.Succeeded != 2 || finished.Failed != 0 {
+		t.Fatalf("status = %+v", finished)
+	}
+	calls := enricher.snapshotCalls()
+	if len(calls) != 1 {
+		t.Fatalf("enrich calls = %d, want 1", len(calls))
+	}
+	if len(calls[0]) != 2 || calls[0][0].ID != 3 || calls[0][1].ID != 4 {
+		t.Fatalf("batch sources = %+v", calls[0])
 	}
 }
 

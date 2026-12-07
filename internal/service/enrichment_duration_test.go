@@ -61,17 +61,18 @@ func TestBackfillLogDuration(t *testing.T) {
 				1: {status: "pending", source: rowSource(1)},
 				2: {status: "failed", source: rowSource(2)},
 			})
-			const perImage = 20 * time.Millisecond
+			const perBatch = 20 * time.Millisecond
 			calls := 0
 			backfill := service.NewBackfill(service.BackfillOptions{
 				Store: store, Settings: settingsFunc(enabledSettings()),
-				Enricher: enricherFunc(func(context.Context, []domain.GallerySource, domain.Settings) (service.EnrichReport, error) {
-					<-time.After(perImage)
+				Enricher: enricherFunc(func(_ context.Context, sources []domain.GallerySource, _ domain.Settings) (service.EnrichReport, error) {
+					<-time.After(perBatch)
 					calls++
-					if calls <= failures {
-						return service.EnrichReport{Processed: 1, Failed: 1}, nil
+					failed := failures
+					if failed > len(sources) {
+						failed = len(sources)
 					}
-					return service.EnrichReport{Processed: 1, Succeeded: 1}, nil
+					return service.EnrichReport{Processed: len(sources), Succeeded: len(sources) - failed, Failed: failed}, nil
 				}),
 			})
 			if _, err := backfill.Start(context.Background()); err != nil {
@@ -79,11 +80,11 @@ func TestBackfillLogDuration(t *testing.T) {
 			}
 			finished := waitBackfillDone(t, backfill)
 			logs := store.snapshotLogs()
-			if len(logs) != 1 {
-				t.Fatalf("logs = %+v", logs)
+			if calls != 1 || len(logs) != 1 {
+				t.Fatalf("calls = %d, logs = %+v", calls, logs)
 			}
 			log := logs[0]
-			if log.DurationMS < (2*perImage).Milliseconds() || log.Stage != "backfill" || log.Requested != 2 || log.Images != 2-failures || log.Failed != failures {
+			if log.DurationMS < perBatch.Milliseconds() || log.Stage != "backfill" || log.Requested != 2 || log.Images != 2-failures || log.Failed != failures {
 				t.Fatalf("log = %+v", log)
 			}
 			if finished.StartedAt == nil || finished.FinishedAt == nil || log.DurationMS > finished.FinishedAt.Sub(*finished.StartedAt).Milliseconds() {
